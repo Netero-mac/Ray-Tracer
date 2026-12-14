@@ -124,6 +124,81 @@ mod testes {
         }
     }
 
+    /// Seno do ângulo entre a direção `d` e a normal `n` (ambas unitárias).
+    fn seno(d: Vec3, n: Vec3) -> f64 {
+        (1.0 - d.dot(n).powi(2)).max(0.0).sqrt()
+    }
+
+    #[test]
+    fn vidro_reflexao_interna_total() {
+        // Raio *dentro* do vidro (front_face = false) chegando rasante à
+        // superfície: sen(θ) · 1.5 > 1, então a luz não consegue sair.
+        let vidro = Material::Vidro { indice: 1.5 };
+        let mut hit = hit_no_chao(vidro);
+        hit.front_face = false;
+        hit.normal = Vec3::new(0.0, -1.0, 0.0); // aponta contra o raio, para dentro
+        let direcao = Vec3::new(1.0, 0.3, 0.0).unit(); // ~73° da normal
+        let raio = Ray::new(Point3::new(-1.0, -0.3, 0.0), direcao);
+        let esperado = reflect(direcao, hit.normal);
+
+        let mut rng = Rng::new(3);
+        for _ in 0..1000 {
+            let (_, novo) = vidro.scatter(&raio, &hit, &mut rng).unwrap();
+            assert!(
+                (novo.direction - esperado).length() < 1e-9,
+                "deveria sempre refletir"
+            );
+        }
+    }
+
+    #[test]
+    fn vidro_de_frente_nao_desvia_o_raio() {
+        // Luz entrando perpendicular: ou atravessa reto, ou volta reto (Fresnel ~4%).
+        let vidro = Material::Vidro { indice: 1.5 };
+        let raio = Ray::new(Point3::new(0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0));
+        let mut rng = Rng::new(4);
+        let mut refletidos = 0;
+        for _ in 0..10_000 {
+            let (cor, novo) = vidro.scatter(&raio, &hit_no_chao(vidro), &mut rng).unwrap();
+            assert_eq!(cor, Color::new(1.0, 1.0, 1.0), "vidro não absorve luz");
+            let d = novo.direction.unit();
+            if d.y > 0.0 {
+                refletidos += 1;
+                assert!((d - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-9);
+            } else {
+                assert!((d - Vec3::new(0.0, -1.0, 0.0)).length() < 1e-9);
+            }
+        }
+        // Fresnel de frente: ((1 − 1.5) / (1 + 1.5))² = 4%.
+        let fracao = refletidos as f64 / 10_000.0;
+        assert!((fracao - 0.04).abs() < 0.01, "refletiu {fracao}");
+    }
+
+    #[test]
+    fn vidro_obedece_a_lei_de_snell() {
+        // Do ar (n = 1) para o vidro (n = 1.5): sen(θ₁) = 1.5 · sen(θ₂).
+        let vidro = Material::Vidro { indice: 1.5 };
+        let hit = hit_no_chao(vidro);
+        let direcao = Vec3::new(1.0, -1.0, 0.0).unit(); // 45°
+        let raio = Ray::new(Point3::new(-1.0, 1.0, 0.0), direcao);
+        let mut rng = Rng::new(5);
+        let mut refratados = 0;
+        for _ in 0..1000 {
+            let (_, novo) = vidro.scatter(&raio, &hit, &mut rng).unwrap();
+            let d = novo.direction.unit();
+            if d.y < 0.0 {
+                refratados += 1;
+                let (sen1, sen2) = (seno(direcao, hit.normal), seno(d, hit.normal));
+                assert!((sen1 - 1.5 * sen2).abs() < 1e-9);
+                assert!(
+                    sen2 < sen1,
+                    "ao entrar no vidro, a luz se aproxima da normal"
+                );
+            }
+        }
+        assert!(refratados > 900, "a 45° quase toda a luz atravessa");
+    }
+
     #[test]
     fn reflectancia_e_maior_em_angulo_rasante() {
         let de_frente = reflectancia(1.0, 1.0 / 1.5);

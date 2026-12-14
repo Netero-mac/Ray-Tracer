@@ -10,7 +10,7 @@
 
 use std::sync::Mutex;
 
-use crate::render::{acumular_linha, escrever_linha, semente, RenderConfig};
+use crate::render::{acumular_linha, escrever_linha, semente, Formato, RenderConfig};
 use crate::scene::{construir, Cena, CenaId, OpcoesCena};
 use crate::vec3::Color;
 
@@ -124,7 +124,12 @@ pub extern "C" fn renderizar_faixa(
         amostras_por_linha[l] += amostras;
 
         let saida_linha = &mut saida[k as usize * largura * 4..(k as usize + 1) * largura * 4];
-        escrever_linha(soma_linha, amostras_por_linha[l].max(1), saida_linha, 4);
+        escrever_linha(
+            soma_linha,
+            amostras_por_linha[l].max(1),
+            saida_linha,
+            Formato::Rgba,
+        );
     }
     saida.as_ptr()
 }

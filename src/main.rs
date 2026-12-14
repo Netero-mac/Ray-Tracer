@@ -9,10 +9,15 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use raytracer::render::{render, RenderConfig};
-use raytracer::scene::{construir, CenaId, OpcoesCena};
+use raytracer::scene::{construir, CenaId, OpcoesCena, SEMENTE_PADRAO};
+
+/// Maior largura ou altura aceita. Evita que um erro de digitação
+/// (ex.: `--largura 800000`) tente reservar dezenas de GB de memória.
+const LADO_MAXIMO: u32 = 16_384;
 
 const AJUDA: &str = "\
 raytracer — renderiza cenas 3D com ray tracing
@@ -27,7 +32,8 @@ OPÇÕES:
     --amostras <n>         raios por pixel               (padrão: 100)
     --profundidade <n>     quiques máximos por raio      (padrão: 50)
     --angulo <graus>       gira a câmera ao redor da cena (padrão: 0)
-    --abertura <valor>     desfoque da lente, ex.: 0.1   (padrão: 0)
+    --abertura <valor>     desfoque da lente, ex.: 0.1   (padrão: depende da cena)
+    --semente <n>          sorteia outra cena aleatória  (padrão: 2026)
     --saida <arquivo.png>  onde salvar                   (padrão: imagem.png)
     -h, --ajuda            mostra esta mensagem
 ";
@@ -39,7 +45,9 @@ struct Args {
     amostras: u32,
     profundidade: u32,
     angulo: f64,
-    abertura: f64,
+    /// `None` = usa o desfoque sugerido pela cena.
+    abertura: Option<f64>,
+    semente: u64,
     saida: String,
 }
 
@@ -52,7 +60,8 @@ impl Default for Args {
             amostras: 100,
             profundidade: 50,
             angulo: 0.0,
-            abertura: 0.0,
+            abertura: None,
+            semente: SEMENTE_PADRAO,
             saida: "imagem.png".to_string(),
         }
     }
@@ -70,18 +79,30 @@ fn executar() -> Result<(), Box<dyn Error>> {
     let args = ler_args()?;
 
     let largura = args.largura;
-    let altura = args.altura.unwrap_or(largura * 9 / 16);
+    // Em u64 para a conta não estourar; o limite abaixo garante que cabe em u32.
+    let altura = args
+        .altura
+        .unwrap_or((largura as u64 * 9 / 16).min(u32::MAX as u64) as u32);
     if largura == 0 || altura == 0 || args.amostras == 0 || args.profundidade == 0 {
         return Err(
             "largura, altura, amostras e profundidade precisam ser maiores que zero".into(),
         );
     }
+    if largura > LADO_MAXIMO || altura > LADO_MAXIMO {
+        return Err(format!(
+            "imagem grande demais ({largura}×{altura}); o máximo é {LADO_MAXIMO} pixels por lado"
+        )
+        .into());
+    }
 
     let opcoes = OpcoesCena {
         proporcao: largura as f64 / altura as f64,
         angulo: args.angulo,
-        abertura: args.abertura.max(0.0),
-        ..OpcoesCena::default()
+        abertura: args
+            .abertura
+            .unwrap_or_else(|| args.cena.abertura_padrao())
+            .max(0.0),
+        semente: args.semente,
     };
     let cena = construir(args.cena, &opcoes);
     let cfg = RenderConfig {
@@ -104,13 +125,19 @@ fn executar() -> Result<(), Box<dyn Error>> {
     // Contador compartilhado entre as threads para a barra de progresso.
     // `AtomicU32` pode ser alterado por várias threads ao mesmo tempo com segurança.
     let linhas_prontas = AtomicU32::new(0);
+    // Maior porcentagem já mostrada. Duas threads podem terminar linhas quase
+    // juntas: o `Mutex` faz a comparação e a impressão acontecerem juntas,
+    // uma thread por vez, então a barra nunca "volta".
+    let mostrada = Mutex::new(0u32);
     let inicio = Instant::now();
 
     let pixels = render(&cena.mundo, &cena.camera, &cfg, || {
         let prontas = linhas_prontas.fetch_add(1, Ordering::Relaxed) + 1;
-        let porcentagem = prontas * 100 / altura;
-        // Só imprime quando a porcentagem muda, para não poluir o terminal.
-        if porcentagem != (prontas - 1) * 100 / altura {
+        let porcentagem = (prontas as u64 * 100 / altura as u64) as u32;
+        // Só imprime quando a porcentagem aumenta, para não poluir o terminal.
+        let mut mostrada = mostrada.lock().unwrap();
+        if porcentagem > *mostrada {
+            *mostrada = porcentagem;
             eprint!("\rRenderizando... {porcentagem:3}%");
             let _ = std::io::stderr().flush();
         }
@@ -138,7 +165,8 @@ fn ler_args() -> Result<Args, String> {
         match opcao.as_str() {
             "--cena" => {
                 args.cena = CenaId::from_nome(&valor).ok_or_else(|| {
-                    format!("cena desconhecida '{valor}' (use classica ou aleatoria)")
+                    let nomes: Vec<_> = CenaId::TODAS.iter().map(|c| c.nome()).collect();
+                    format!("cena desconhecida '{valor}' (use {})", nomes.join(", "))
                 })?
             }
             "--largura" => args.largura = numero(&opcao, &valor)?,
@@ -146,7 +174,8 @@ fn ler_args() -> Result<Args, String> {
             "--amostras" => args.amostras = numero(&opcao, &valor)?,
             "--profundidade" => args.profundidade = numero(&opcao, &valor)?,
             "--angulo" => args.angulo = numero(&opcao, &valor)?,
-            "--abertura" => args.abertura = numero(&opcao, &valor)?,
+            "--abertura" => args.abertura = Some(numero(&opcao, &valor)?),
+            "--semente" => args.semente = numero(&opcao, &valor)?,
             "--saida" => args.saida = valor,
             _ => return Err(format!("opção desconhecida: {opcao}")),
         }

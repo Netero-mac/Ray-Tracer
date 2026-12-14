@@ -136,12 +136,30 @@ pub fn acumular_linha<H: Hittable + ?Sized>(
     }
 }
 
-/// Converte as somas de uma linha em bytes, `canais` bytes por pixel:
-/// 3 para RGB (PNG) ou 4 para RGBA (canvas do navegador).
-pub fn escrever_linha(soma: &[Color], amostras: u32, saida: &mut [u8], canais: usize) {
-    for (cor, pixel) in soma.iter().zip(saida.chunks_exact_mut(canais)) {
+/// Como os pixels são guardados em bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Formato {
+    /// 3 bytes por pixel (vermelho, verde, azul), como no PNG do terminal.
+    Rgb,
+    /// 4 bytes por pixel (o último é a opacidade), como o `<canvas>` espera.
+    Rgba,
+}
+
+impl Formato {
+    pub fn bytes_por_pixel(self) -> usize {
+        match self {
+            Formato::Rgb => 3,
+            Formato::Rgba => 4,
+        }
+    }
+}
+
+/// Converte as somas de uma linha em bytes no `formato` pedido.
+pub fn escrever_linha(soma: &[Color], amostras: u32, saida: &mut [u8], formato: Formato) {
+    let bytes = formato.bytes_por_pixel();
+    for (cor, pixel) in soma.iter().zip(saida.chunks_exact_mut(bytes)) {
         pixel[..3].copy_from_slice(&cor_para_bytes(*cor, amostras));
-        if canais == 4 {
+        if formato == Formato::Rgba {
             pixel[3] = 255; // totalmente opaco
         }
     }
@@ -154,7 +172,7 @@ pub fn render_linha<H: Hittable + ?Sized>(
     cfg: &RenderConfig,
     j: u32,
     saida: &mut [u8],
-    canais: usize,
+    formato: Formato,
 ) {
     let mut soma = vec![Color::zero(); cfg.largura as usize];
     acumular_linha(
@@ -166,7 +184,7 @@ pub fn render_linha<H: Hittable + ?Sized>(
         semente(j, 0),
         &mut soma,
     );
-    escrever_linha(&soma, cfg.amostras, saida, canais);
+    escrever_linha(&soma, cfg.amostras, saida, formato);
 }
 
 /// Renderiza a imagem inteira em RGB.
@@ -178,11 +196,11 @@ where
     H: Hittable + Sync + ?Sized,
     F: Fn() + Sync,
 {
-    let largura_linha = cfg.largura as usize * 3;
+    let largura_linha = cfg.largura as usize * Formato::Rgb.bytes_por_pixel();
     let mut pixels = vec![0u8; largura_linha * cfg.altura as usize];
 
     let renderizar = |(j, linha): (usize, &mut [u8])| {
-        render_linha(mundo, camera, cfg, j as u32, linha, 3);
+        render_linha(mundo, camera, cfg, j as u32, linha, Formato::Rgb);
         ao_terminar_linha();
     };
 
@@ -260,7 +278,7 @@ mod testes {
         let espiao = Espiao(RefCell::new(Vec::new()));
         let mut linha = vec![0u8; 4 * 3];
         for j in 0..cfg.altura {
-            render_linha(&espiao, &camera, &cfg, j, &mut linha, 3);
+            render_linha(&espiao, &camera, &cfg, j, &mut linha, Formato::Rgb);
         }
 
         for d in espiao.0.borrow().iter() {
@@ -286,7 +304,14 @@ mod testes {
         let j = 4;
 
         let mut de_uma_vez = vec![0u8; 16 * 3];
-        render_linha(&cena.mundo, &cena.camera, &cfg, j, &mut de_uma_vez, 3);
+        render_linha(
+            &cena.mundo,
+            &cena.camera,
+            &cfg,
+            j,
+            &mut de_uma_vez,
+            Formato::Rgb,
+        );
 
         let mut soma = vec![Color::zero(); 16];
         acumular_linha(
@@ -299,7 +324,7 @@ mod testes {
             &mut soma,
         );
         let mut passada_0 = vec![0u8; 16 * 3];
-        escrever_linha(&soma, 3, &mut passada_0, 3);
+        escrever_linha(&soma, 3, &mut passada_0, Formato::Rgb);
         assert_eq!(de_uma_vez, passada_0);
 
         // Mais uma passada: a soma só pode crescer (cores nunca são negativas).

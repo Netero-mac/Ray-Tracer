@@ -56,3 +56,43 @@ fn progresso_e_chamado_uma_vez_por_linha() {
     });
     assert_eq!(chamadas.into_inner(), cfg.altura);
 }
+
+/// Hash FNV-1a de 64 bits: simples, rápido e sem dependências.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &b| {
+        (hash ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// Teste de regressão visual: cada cena, renderizada pequena, precisa dar
+/// exatamente os mesmos bytes de sempre. Se você mudou a imagem *de propósito*
+/// (nova cena, novo material, correção de bug), confira o resultado e troque o
+/// hash pelo valor mostrado na falha.
+///
+/// Observação: funções como `tan` e `sin` podem diferir no último bit entre
+/// sistemas operacionais. Os valores abaixo valem para o Linux da CI.
+#[test]
+fn imagens_de_referencia_nao_mudaram() {
+    let cfg = config_pequena();
+    let mut diferentes = Vec::new();
+    for (id, esperado) in REFERENCIAS {
+        let cena = construir(id, &OpcoesCena::default());
+        let hash = fnv1a(&render(&cena.mundo, &cena.camera, &cfg, || {}));
+        if hash != esperado {
+            diferentes.push(format!(
+                "{}: esperado {esperado:#018x}, obtido {hash:#018x}",
+                id.nome()
+            ));
+        }
+    }
+    assert!(
+        diferentes.is_empty(),
+        "a imagem mudou:\n{}",
+        diferentes.join("\n")
+    );
+}
+
+const REFERENCIAS: [(CenaId, u64); 2] = [
+    (CenaId::Classica, 0x01725ce394a0a2f2),
+    (CenaId::Aleatoria, 0x70a63a848cb20ae8),
+];
