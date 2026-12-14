@@ -1,0 +1,253 @@
+//! Cenas prontas: cada uma monta o mundo (objetos) e posiciona a câmera.
+
+use crate::bvh::Bvh;
+use crate::camera::{Camera, CameraConfig};
+use crate::hittable::{Sphere, World};
+use crate::material::Material;
+use crate::random::Rng;
+use crate::vec3::{Color, Point3, Vec3};
+
+/// As cenas disponíveis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CenaId {
+    /// Três esferas (vidro, fosca e metal) sobre um chão.
+    Classica,
+    /// Dezenas de esferas aleatórias com três esferas grandes no meio.
+    Aleatoria,
+}
+
+impl CenaId {
+    pub const TODAS: [CenaId; 2] = [CenaId::Classica, CenaId::Aleatoria];
+
+    pub fn nome(self) -> &'static str {
+        match self {
+            CenaId::Classica => "classica",
+            CenaId::Aleatoria => "aleatoria",
+        }
+    }
+
+    /// Converte o nome usado na linha de comando, ex.: `--cena aleatoria`.
+    pub fn from_nome(nome: &str) -> Option<Self> {
+        Self::TODAS.into_iter().find(|c| c.nome() == nome)
+    }
+
+    /// Converte o número enviado pelo JavaScript (0, 1, ...).
+    pub fn from_indice(indice: u32) -> Option<Self> {
+        Self::TODAS.get(indice as usize).copied()
+    }
+}
+
+/// Opções que o usuário pode ajustar em qualquer cena.
+#[derive(Debug, Clone, Copy)]
+pub struct OpcoesCena {
+    /// Largura / altura da imagem.
+    pub proporcao: f64,
+    /// Gira a câmera ao redor do centro da cena, em graus.
+    pub angulo: f64,
+    /// Desfoque da lente (0.0 = tudo nítido).
+    pub abertura: f64,
+}
+
+impl Default for OpcoesCena {
+    fn default() -> Self {
+        OpcoesCena {
+            proporcao: 16.0 / 9.0,
+            angulo: 0.0,
+            abertura: 0.0,
+        }
+    }
+}
+
+/// Uma cena pronta para renderizar.
+#[derive(Debug, Clone)]
+pub struct Cena {
+    /// Os objetos, já organizados numa BVH para renderizar rápido.
+    pub mundo: Bvh,
+    pub camera: Camera,
+}
+
+pub fn construir(id: CenaId, opcoes: &OpcoesCena) -> Cena {
+    let (mundo, posicao, alvo, fov) = match id {
+        CenaId::Classica => classica(),
+        CenaId::Aleatoria => aleatoria(),
+    };
+
+    let posicao = orbitar(posicao, alvo, opcoes.angulo);
+    let camera = Camera::new(&CameraConfig {
+        posicao,
+        alvo,
+        vup: Vec3::new(0.0, 1.0, 0.0),
+        fov_vertical: fov,
+        proporcao: opcoes.proporcao,
+        abertura: opcoes.abertura,
+        // Foco exatamente no centro da cena.
+        distancia_foco: (posicao - alvo).length(),
+    });
+
+    Cena {
+        mundo: Bvh::new(mundo.objetos),
+        camera,
+    }
+}
+
+/// Gira `posicao` ao redor de `alvo` no plano horizontal (eixo y).
+fn orbitar(posicao: Point3, alvo: Point3, graus: f64) -> Point3 {
+    let (sen, cos) = graus.to_radians().sin_cos();
+    let d = posicao - alvo;
+    alvo + Vec3::new(d.x * cos - d.z * sen, d.y, d.x * sen + d.z * cos)
+}
+
+/// Retorna (mundo, posição da câmera, alvo da câmera, campo de visão).
+type Montagem = (World, Point3, Point3, f64);
+
+fn classica() -> Montagem {
+    let mut mundo = World::new();
+
+    // Chão: uma esfera gigante.
+    mundo.add(Sphere::new(
+        Point3::new(0.0, -100.5, -1.0),
+        100.0,
+        Material::Difuso {
+            cor: Color::new(0.8, 0.8, 0.0),
+        },
+    ));
+    // Meio: azul fosca.
+    mundo.add(Sphere::new(
+        Point3::new(0.0, 0.0, -1.0),
+        0.5,
+        Material::Difuso {
+            cor: Color::new(0.1, 0.2, 0.5),
+        },
+    ));
+    // Esquerda: bolha de vidro (uma esfera de vidro com outra "negativa" dentro).
+    mundo.add(Sphere::new(
+        Point3::new(-1.0, 0.0, -1.0),
+        0.5,
+        Material::Vidro { indice: 1.5 },
+    ));
+    mundo.add(Sphere::new(
+        Point3::new(-1.0, 0.0, -1.0),
+        -0.4,
+        Material::Vidro { indice: 1.5 },
+    ));
+    // Direita: metal dourado.
+    mundo.add(Sphere::new(
+        Point3::new(1.0, 0.0, -1.0),
+        0.5,
+        Material::Metal {
+            cor: Color::new(0.8, 0.6, 0.2),
+            aspereza: 0.1,
+        },
+    ));
+
+    (
+        mundo,
+        Point3::new(-2.0, 2.0, 1.0),
+        Point3::new(0.0, 0.0, -1.0),
+        30.0,
+    )
+}
+
+fn aleatoria() -> Montagem {
+    let mut mundo = World::new();
+    // Semente fixa: a cena "aleatória" é sempre a mesma.
+    let mut rng = Rng::new(2026);
+
+    mundo.add(Sphere::new(
+        Point3::new(0.0, -1000.0, 0.0),
+        1000.0,
+        Material::Difuso {
+            cor: Color::new(0.5, 0.5, 0.5),
+        },
+    ));
+
+    for a in -7..7 {
+        for b in -7..7 {
+            let centro = Point3::new(
+                a as f64 + 0.9 * rng.next_f64(),
+                0.2,
+                b as f64 + 0.9 * rng.next_f64(),
+            );
+            if (centro - Point3::new(4.0, 0.2, 0.0)).length() <= 0.9 {
+                continue;
+            }
+
+            let sorteio = rng.next_f64();
+            let material = if sorteio < 0.75 {
+                Material::Difuso {
+                    cor: rng.color(0.0, 1.0) * rng.color(0.0, 1.0),
+                }
+            } else if sorteio < 0.92 {
+                Material::Metal {
+                    cor: rng.color(0.5, 1.0),
+                    aspereza: rng.range(0.0, 0.5),
+                }
+            } else {
+                Material::Vidro { indice: 1.5 }
+            };
+            mundo.add(Sphere::new(centro, 0.2, material));
+        }
+    }
+
+    mundo.add(Sphere::new(
+        Point3::new(0.0, 1.0, 0.0),
+        1.0,
+        Material::Vidro { indice: 1.5 },
+    ));
+    mundo.add(Sphere::new(
+        Point3::new(-4.0, 1.0, 0.0),
+        1.0,
+        Material::Difuso {
+            cor: Color::new(0.4, 0.2, 0.1),
+        },
+    ));
+    mundo.add(Sphere::new(
+        Point3::new(4.0, 1.0, 0.0),
+        1.0,
+        Material::Metal {
+            cor: Color::new(0.7, 0.6, 0.5),
+            aspereza: 0.0,
+        },
+    ));
+
+    (
+        mundo,
+        Point3::new(13.0, 2.0, 3.0),
+        Point3::new(0.0, 0.0, 0.0),
+        20.0,
+    )
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn nomes_e_indices_ida_e_volta() {
+        for (i, cena) in CenaId::TODAS.into_iter().enumerate() {
+            assert_eq!(CenaId::from_nome(cena.nome()), Some(cena));
+            assert_eq!(CenaId::from_indice(i as u32), Some(cena));
+        }
+        assert_eq!(CenaId::from_nome("inexistente"), None);
+        assert_eq!(CenaId::from_indice(99), None);
+    }
+
+    #[test]
+    fn orbitar_mantem_a_distancia_ate_o_alvo() {
+        let alvo = Point3::new(1.0, 0.0, -1.0);
+        let posicao = Point3::new(-2.0, 2.0, 1.0);
+        for graus in [0.0, 45.0, 90.0, 180.0, -60.0] {
+            let nova = orbitar(posicao, alvo, graus);
+            assert!(((nova - alvo).length() - (posicao - alvo).length()).abs() < 1e-9);
+            assert_eq!(nova.y, posicao.y);
+        }
+    }
+
+    #[test]
+    fn cena_aleatoria_e_sempre_igual() {
+        let a = construir(CenaId::Aleatoria, &OpcoesCena::default());
+        let b = construir(CenaId::Aleatoria, &OpcoesCena::default());
+        assert_eq!(a.mundo.len(), b.mundo.len());
+        assert!(a.mundo.len() > 100);
+    }
+}

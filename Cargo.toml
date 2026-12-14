@@ -1,0 +1,23 @@
+[package]
+name = "raytracer"
+version = "0.1.0"
+edition = "2021"
+description = "Ray tracer escrito do zero em Rust, que roda no terminal (multithread) e no navegador (WebAssembly)"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/Netero-mac/Ray-Tracer"
+
+[lib]
+# rlib: usada pelo binário e pelos testes
+# cdylib: gera o arquivo .wasm para a versão web
+crate-type = ["cdylib", "rlib"]
+
+# Estas dependências só entram na versão de terminal.
+# A versão WebAssembly não usa nenhuma dependência externa.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1"
+png = "0.17"
+
+[profile.release]
+lto = true
+codegen-units = 1

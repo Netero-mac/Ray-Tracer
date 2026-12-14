@@ -1,0 +1,136 @@
+:root {
+  --fundo: #0f1115;
+  --painel: #181b22;
+  --borda: #2a2f3a;
+  --texto: #e6e8ee;
+  --suave: #9aa3b2;
+  --destaque: #f74c00; /* laranja do Rust */
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--fundo);
+  color: var(--texto);
+  line-height: 1.5;
+}
+
+header, main, footer {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+header { padding-top: 32px; }
+header h1 { margin: 0 0 4px; font-size: 1.8rem; }
+header p { margin: 0; color: var(--suave); max-width: 60ch; }
+
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 24px;
+  margin-top: 24px;
+}
+
+@media (max-width: 860px) {
+  main { grid-template-columns: 1fr; }
+}
+
+.palco canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: 10px;
+  border: 1px solid var(--borda);
+}
+
+.barra {
+  height: 4px;
+  margin-top: 10px;
+  background: var(--borda);
+  border-radius: 2px;
+  overflow: hidden;
+}
+#progresso {
+  height: 100%;
+  width: 0;
+  background: var(--destaque);
+  transition: width 0.1s linear;
+}
+#status { color: var(--suave); font-size: 0.9rem; margin: 8px 0 0; }
+
+.controles {
+  background: var(--painel);
+  border: 1px solid var(--borda);
+  border-radius: 10px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-self: start;
+}
+
+label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+label output { color: var(--suave); font-variant-numeric: tabular-nums; }
+label select, label input { width: 100%; }
+
+select {
+  background: var(--fundo);
+  color: var(--texto);
+  border: 1px solid var(--borda);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+}
+input[type="range"] { accent-color: var(--destaque); }
+
+.botoes { display: flex; gap: 8px; }
+button {
+  flex: 1;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--destaque);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.secundario { background: var(--borda); }
+button:disabled { opacity: 0.5; cursor: default; }
+
+.estatisticas {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.estatisticas div {
+  background: var(--fundo);
+  border-radius: 6px;
+  padding: 8px;
+  text-align: center;
+}
+.estatisticas dt { font-size: 0.75rem; color: var(--suave); }
+.estatisticas dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.dica { margin: 0; font-size: 0.8rem; color: var(--suave); }
+
+footer {
+  padding-top: 32px;
+  padding-bottom: 32px;
+  color: var(--suave);
+  font-size: 0.85rem;
+}
+a { color: var(--texto); }

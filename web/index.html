@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ray tracer em Rust + WebAssembly</title>
+  <meta name="description" content="Ray tracer escrito do zero em Rust, rodando no navegador com WebAssembly e Web Workers.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Ray tracer em Rust</h1>
+    <p>Escrito do zero em Rust, compilado para WebAssembly e renderizado em paralelo
+       com Web Workers, direto no seu navegador.</p>
+  </header>
+
+  <main>
+    <section class="palco">
+      <canvas id="tela" width="640" height="360" aria-label="Imagem renderizada"></canvas>
+      <div class="barra" aria-hidden="true"><div id="progresso"></div></div>
+      <p id="status" role="status">Carregando o WebAssembly…</p>
+    </section>
+
+    <aside class="controles">
+      <label>Cena
+        <select id="cena">
+          <option value="0">Clássica: vidro, metal e fosco</option>
+          <option value="1">Aleatória: quase 200 esferas</option>
+        </select>
+      </label>
+
+      <label>Resolução
+        <select id="resolucao">
+          <option value="320">320 × 180</option>
+          <option value="640" selected>640 × 360</option>
+          <option value="960">960 × 540</option>
+          <option value="1280">1280 × 720</option>
+        </select>
+      </label>
+
+      <label>Amostras por pixel <output for="amostras"></output>
+        <input type="range" id="amostras" min="1" max="200" value="30">
+      </label>
+
+      <label>Quiques máximos por raio <output for="profundidade"></output>
+        <input type="range" id="profundidade" min="1" max="50" value="20">
+      </label>
+
+      <label>Girar câmera <output for="angulo"></output>
+        <input type="range" id="angulo" min="-180" max="180" value="0">
+      </label>
+
+      <label>Desfoque da lente <output for="abertura"></output>
+        <input type="range" id="abertura" min="0" max="0.5" step="0.01" value="0">
+      </label>
+
+      <div class="botoes">
+        <button id="renderizar" disabled>Renderizar</button>
+        <button id="baixar" class="secundario" disabled>Baixar PNG</button>
+      </div>
+
+      <dl class="estatisticas">
+        <div><dt>Tempo</dt><dd id="tempo">–</dd></div>
+        <div><dt>Raios/s</dt><dd id="velocidade">–</dd></div>
+        <div><dt>Workers</dt><dd id="workers">–</dd></div>
+      </dl>
+
+      <p class="dica">Arraste os controles de câmera e desfoque para ver uma prévia
+        instantânea; ao soltar, a imagem é renderizada com qualidade total.</p>
+    </aside>
+  </main>
+
+  <footer>
+    Código-fonte no <a href="https://github.com/Netero-mac/Ray-Tracer">GitHub</a> ·
+    baseado no livro <a href="https://raytracing.github.io/">Ray Tracing in One Weekend</a>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

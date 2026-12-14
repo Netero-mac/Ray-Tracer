@@ -1,0 +1,21 @@
+//! Um raio é uma semirreta: começa em `origin` e segue na direção `direction`.
+//! Qualquer ponto do raio é: origin + t · direction
+
+use crate::vec3::{Point3, Vec3};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Ray {
+    pub origin: Point3,
+    pub direction: Vec3,
+}
+
+impl Ray {
+    pub fn new(origin: Point3, direction: Vec3) -> Self {
+        Ray { origin, direction }
+    }
+
+    /// O ponto onde o raio está na "distância" t.
+    pub fn at(&self, t: f64) -> Point3 {
+        self.origin + t * self.direction
+    }
+}

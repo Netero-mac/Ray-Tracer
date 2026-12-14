@@ -1,0 +1,5 @@
+/target
+*.ppm
+/imagem.png
+/web/raytracer.wasm
+.claude/
