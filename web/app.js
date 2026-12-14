@@ -1,5 +1,8 @@
 // Interface da demo: lê os controles, distribui o trabalho entre Web Workers
 // e desenha no <canvas> cada faixa de linhas assim que ela fica pronta.
+//
+// A renderização é progressiva: a imagem aparece granulada quase na hora e
+// vai ficando nítida conforme os workers acumulam mais amostras por pixel.
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("tela");
@@ -11,14 +14,14 @@ const RESOLUCOES = {
   960: [960, 540],
   1280: [1280, 720],
 };
-// Desfoque padrão de cada cena (a aleatória fica mais bonita com um pouco).
-const ABERTURA_PADRAO = { 0: 0, 1: 0.1 };
 const LINHAS_POR_FAIXA = 4;
 const TOTAL_WORKERS = Math.min(navigator.hardwareConcurrency || 4, 16);
 
 let modulo = null;        // WebAssembly.Module compilado uma vez e compartilhado
-let workers = [];
-let renderAtual = 0;      // identifica a renderização mais recente
+let rust = null;          // instância na página, para consultar valores da cena
+let pool = [];            // workers criados uma vez e reaproveitados
+let renderAtual = 0;      // identifica o pedido de renderização mais recente
+let trabalho = null;      // andamento do pedido atual
 
 // ---------- Controles ----------
 
@@ -33,6 +36,8 @@ function atualizarRotulos() {
   for (const [id, formatar] of Object.entries(formatos)) {
     document.querySelector(`output[for="${id}"]`).textContent = formatar($(id).value);
   }
+  // A semente só muda a cena aleatória.
+  $("semente").disabled = $("cena").value !== "1";
 }
 
 function lerParametros() {
@@ -45,93 +50,114 @@ function lerParametros() {
     profundidade: Number($("profundidade").value),
     angulo: Number($("angulo").value),
     abertura: Number($("abertura").value),
+    // `>>> 0` garante um inteiro sem sinal de 32 bits, como o Rust espera.
+    semente: Number($("semente").value) >>> 0,
   };
+}
+
+// ---------- Pool de workers ----------
+
+function criarPool() {
+  for (let indice = 0; indice < TOTAL_WORKERS; indice++) {
+    const worker = new Worker("worker.js");
+    worker.onmessage = receber;
+    // Erros fora do try/catch do worker: worker.js não encontrado, erro de sintaxe etc.
+    worker.onerror = (evento) => {
+      evento.preventDefault();
+      falhar(`Erro no worker: ${evento.message || "não foi possível iniciar o worker.js"}`);
+    };
+    worker.postMessage({ tipo: "modulo", modulo });
+    pool.push(worker);
+  }
 }
 
 // ---------- Renderização ----------
 
-function renderizar({ previa = false } = {}) {
-  // Cancela qualquer renderização em andamento.
-  workers.forEach((w) => w.terminate());
-  workers = [];
+function renderizar() {
+  if (pool.length === 0) criarPool();
 
   const id = ++renderAtual;
   const p = lerParametros();
-  // Na prévia usamos só 2 amostras por pixel: fica granulado, mas é instantâneo.
-  if (previa) p.amostras = Math.min(p.amostras, 2);
 
   if (canvas.width !== p.largura || canvas.height !== p.altura) {
     canvas.width = p.largura;
     canvas.height = p.altura;
   }
 
-  const totalFaixas = Math.ceil(p.altura / LINHAS_POR_FAIXA);
-  let faixasProntas = 0;
-  let workersProntos = 0;
-  const inicio = performance.now();
+  trabalho = {
+    id,
+    p,
+    inicio: performance.now(),
+    feito: 0,                          // linhas × amostras já calculadas
+    total: p.altura * p.amostras,
+    workersProntos: 0,
+  };
 
   $("baixar").disabled = true;
-  $("status").textContent = previa ? "Prévia…" : "Renderizando…";
+  $("status").textContent = "Renderizando…";
   $("progresso").style.width = "0%";
   $("workers").textContent = TOTAL_WORKERS;
 
-  for (let indice = 0; indice < TOTAL_WORKERS; indice++) {
-    const worker = new Worker("worker.js");
-    workers.push(worker);
-
-    worker.onmessage = ({ data }) => {
-      if (id !== renderAtual) return; // mensagem de uma renderização antiga
-
-      if (data.tipo === "linhas") {
-        const imagem = new ImageData(data.bytes, p.largura, data.quantidade);
-        ctx.putImageData(imagem, 0, data.inicio);
-        faixasProntas++;
-        $("progresso").style.width = `${(100 * faixasProntas) / totalFaixas}%`;
-      } else if (data.tipo === "fim") {
-        worker.terminate();
-        if (++workersProntos === TOTAL_WORKERS) concluir(p, inicio, previa);
-      } else if (data.tipo === "erro") {
-        falhar(`Erro no worker: ${data.mensagem}`);
-      }
-    };
-
-    // Erros que acontecem fora do try/catch do worker: worker.js não encontrado,
-    // erro de sintaxe etc. Sem isto, a página ficaria em "Renderizando…" para sempre.
-    worker.onerror = (evento) => {
-      evento.preventDefault();
-      if (id !== renderAtual) return;
-      falhar(`Erro no worker: ${evento.message || "não foi possível iniciar o worker.js"}`);
-    };
-
+  // Um pedido novo faz cada worker abandonar o anterior na próxima faixa.
+  pool.forEach((worker, indice) =>
     worker.postMessage({
-      modulo,
+      tipo: "renderizar",
+      id,
       ...p,
       indice,
-      total: TOTAL_WORKERS,
+      workers: TOTAL_WORKERS,
       lote: LINHAS_POR_FAIXA,
-    });
+    }),
+  );
+}
+
+// Enquanto o usuário arrasta um controle chegam dezenas de eventos por segundo.
+// Pedimos no máximo uma renderização por quadro da tela.
+let agendado = false;
+function agendarRenderizacao() {
+  if (agendado) return;
+  agendado = true;
+  requestAnimationFrame(() => {
+    agendado = false;
+    renderizar();
+  });
+}
+
+function receber({ data }) {
+  if (!trabalho || data.id !== trabalho.id) return; // mensagem de um pedido antigo
+
+  if (data.tipo === "faixa") {
+    const imagem = new ImageData(data.bytes, trabalho.p.largura, data.quantidade);
+    ctx.putImageData(imagem, 0, data.inicio);
+    trabalho.feito += data.quantidade * data.amostras;
+    $("progresso").style.width = `${(100 * trabalho.feito) / trabalho.total}%`;
+  } else if (data.tipo === "fim") {
+    if (++trabalho.workersProntos === TOTAL_WORKERS) concluir();
+  } else if (data.tipo === "erro") {
+    falhar(`Erro no worker: ${data.mensagem}`);
   }
 }
 
-function concluir(p, inicio, previa) {
+function concluir() {
+  const { p, inicio } = trabalho;
   const segundos = (performance.now() - inicio) / 1000;
   const raios = p.largura * p.altura * p.amostras;
-  workers = [];
+  trabalho = null;
 
   $("tempo").textContent = `${segundos.toFixed(2)} s`;
   $("velocidade").textContent = formatarNumero(raios / segundos);
-  $("baixar").disabled = previa;
-  $("status").textContent = previa
-    ? "Prévia pronta. Solte o controle para renderizar com qualidade total."
-    : `Pronto: ${p.largura}×${p.altura}, ${p.amostras} amostras por pixel.`;
+  $("baixar").disabled = false;
+  $("status").textContent = `Pronto: ${p.largura}×${p.altura}, ${p.amostras} amostras por pixel.`;
 }
 
-// Se um worker falhar, a imagem nunca ficaria completa: paramos todos os outros
-// e mostramos o erro, em vez de deixar a página esperando para sempre.
+// Se um worker falhar, a imagem nunca ficaria completa: paramos todos e
+// mostramos o erro, em vez de deixar a página esperando para sempre.
+// O pool é recriado no próximo pedido.
 function falhar(mensagem) {
-  renderAtual++; // faz as mensagens que ainda chegarem serem ignoradas
-  workers.forEach((w) => w.terminate());
-  workers = [];
+  renderAtual++;
+  trabalho = null;
+  pool.forEach((w) => w.terminate());
+  pool = [];
   $("status").textContent = mensagem;
   $("baixar").disabled = true;
 }
@@ -172,15 +198,17 @@ async function iniciar() {
   for (const id of ["amostras", "profundidade", "angulo", "abertura"]) {
     $(id).addEventListener("input", atualizarRotulos);
   }
-  // Câmera e desfoque: prévia enquanto arrasta, render completo ao soltar.
+  // Câmera e desfoque: renderiza enquanto arrasta. Como a renderização é
+  // progressiva, a primeira passada (1 amostra) aparece quase na hora.
   for (const id of ["angulo", "abertura"]) {
-    $(id).addEventListener("input", () => renderizar({ previa: true }));
+    $(id).addEventListener("input", agendarRenderizacao);
   }
-  for (const id of ["angulo", "abertura", "amostras", "profundidade", "resolucao"]) {
+  for (const id of ["amostras", "profundidade", "resolucao", "semente"]) {
     $(id).addEventListener("change", () => renderizar());
   }
   $("cena").addEventListener("change", () => {
-    $("abertura").value = ABERTURA_PADRAO[$("cena").value] ?? 0;
+    // O desfoque sugerido vem do Rust, o mesmo que a linha de comando usa.
+    $("abertura").value = rust.abertura_padrao(Number($("cena").value));
     atualizarRotulos();
     renderizar();
   });
@@ -189,6 +217,7 @@ async function iniciar() {
 
   try {
     modulo = await carregarModulo();
+    rust = (await WebAssembly.instantiate(modulo, {})).exports;
   } catch (erro) {
     $("status").textContent = `Não foi possível carregar o WebAssembly: ${erro.message}`;
     return;

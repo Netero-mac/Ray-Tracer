@@ -81,6 +81,7 @@ fn executar() -> Result<(), Box<dyn Error>> {
         proporcao: largura as f64 / altura as f64,
         angulo: args.angulo,
         abertura: args.abertura.max(0.0),
+        ..OpcoesCena::default()
     };
     let cena = construir(args.cena, &opcoes);
     let cfg = RenderConfig {

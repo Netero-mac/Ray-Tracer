@@ -35,6 +35,15 @@ impl CenaId {
     pub fn from_indice(indice: u32) -> Option<Self> {
         Self::TODAS.get(indice as usize).copied()
     }
+
+    /// Desfoque de lente sugerido. Fica aqui, num lugar só, para o terminal
+    /// e a versão web usarem o mesmo valor.
+    pub fn abertura_padrao(self) -> f64 {
+        match self {
+            CenaId::Classica => 0.0,
+            CenaId::Aleatoria => 0.1,
+        }
+    }
 }
 
 /// Opções que o usuário pode ajustar em qualquer cena.
@@ -46,7 +55,13 @@ pub struct OpcoesCena {
     pub angulo: f64,
     /// Desfoque da lente (0.0 = tudo nítido).
     pub abertura: f64,
+    /// Semente das cenas que sorteiam objetos (hoje, a aleatória).
+    /// A mesma semente sempre gera a mesma cena.
+    pub semente: u64,
 }
+
+/// Semente usada quando ninguém escolhe outra.
+pub const SEMENTE_PADRAO: u64 = 2026;
 
 impl Default for OpcoesCena {
     fn default() -> Self {
@@ -54,6 +69,7 @@ impl Default for OpcoesCena {
             proporcao: 16.0 / 9.0,
             angulo: 0.0,
             abertura: 0.0,
+            semente: SEMENTE_PADRAO,
         }
     }
 }
@@ -69,7 +85,7 @@ pub struct Cena {
 pub fn construir(id: CenaId, opcoes: &OpcoesCena) -> Cena {
     let (mundo, posicao, alvo, fov) = match id {
         CenaId::Classica => classica(),
-        CenaId::Aleatoria => aleatoria(),
+        CenaId::Aleatoria => aleatoria(opcoes.semente),
     };
 
     let posicao = orbitar(posicao, alvo, opcoes.angulo);
@@ -148,10 +164,10 @@ fn classica() -> Montagem {
     )
 }
 
-fn aleatoria() -> Montagem {
+fn aleatoria(semente: u64) -> Montagem {
     let mut mundo = World::new();
-    // Semente fixa: a cena "aleatória" é sempre a mesma.
-    let mut rng = Rng::new(2026);
+    // Mesma semente, mesma cena "aleatória".
+    let mut rng = Rng::new(semente);
 
     mundo.add(Sphere::new(
         Point3::new(0.0, -1000.0, 0.0),
@@ -249,5 +265,18 @@ mod testes {
         let b = construir(CenaId::Aleatoria, &OpcoesCena::default());
         assert_eq!(a.mundo.len(), b.mundo.len());
         assert!(a.mundo.len() > 100);
+    }
+
+    #[test]
+    fn sementes_diferentes_geram_cenas_diferentes() {
+        let cena = |semente| {
+            let opcoes = OpcoesCena {
+                semente,
+                ..OpcoesCena::default()
+            };
+            format!("{:?}", construir(CenaId::Aleatoria, &opcoes).mundo)
+        };
+        assert_eq!(cena(7), cena(7));
+        assert_ne!(cena(7), cena(8));
     }
 }

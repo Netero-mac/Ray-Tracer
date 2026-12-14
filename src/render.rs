@@ -64,14 +64,60 @@ pub fn cor_para_bytes(soma: Color, amostras: u32) -> [u8; 3] {
     [canal(soma.x), canal(soma.y), canal(soma.z)]
 }
 
-/// Renderiza uma linha da imagem (`j = 0` é a linha de cima).
+/// Semente aleatória da linha `j` na passada `passada`.
 ///
-/// `saida` recebe `largura * canais` bytes. Use `canais = 3` para RGB (PNG)
-/// ou `canais = 4` para RGBA (canvas do navegador).
+/// Cada linha tem a própria semente. Por isso o resultado é idêntico não importa
+/// a ordem em que as linhas são calculadas, nem quantas threads trabalham ao
+/// mesmo tempo. A passada 0 usa a mesma semente que o render de uma vez só.
+pub fn semente(j: u32, passada: u32) -> u64 {
+    ((passada as u64) << 32) | j as u64
+}
+
+/// Soma `amostras` novas amostras em cada pixel da linha `j` (`j = 0` é a de cima).
 ///
-/// Cada linha tem a própria semente aleatória. Por isso o resultado é idêntico
-/// não importa a ordem em que as linhas são calculadas, nem quantas threads
-/// trabalham ao mesmo tempo.
+/// `soma` tem um `Color` por pixel e *acumula*: chamar duas vezes com sementes
+/// diferentes é o mesmo que tirar o dobro de amostras. É isso que permite a
+/// renderização progressiva da versão web.
+#[allow(clippy::too_many_arguments)]
+pub fn acumular_linha<H: Hittable + ?Sized>(
+    mundo: &H,
+    camera: &Camera,
+    cfg: &RenderConfig,
+    j: u32,
+    amostras: u32,
+    semente: u64,
+    soma: &mut [Color],
+) {
+    let mut rng = Rng::new(semente);
+    let linha_de_baixo = cfg.altura - 1 - j;
+    let largura = cfg.largura as f64;
+    let altura = cfg.altura as f64;
+
+    for (i, pixel) in soma.iter_mut().enumerate() {
+        // Antialiasing: vários raios levemente deslocados dentro do pixel.
+        // O pixel `i` cobre o trecho [i, i + 1) de um total de `largura` pixels,
+        // então dividimos por `largura` para que `s` e `t` fiquem entre 0 e 1.
+        for _ in 0..amostras {
+            let s = (i as f64 + rng.next_f64()) / largura;
+            let t = (linha_de_baixo as f64 + rng.next_f64()) / altura;
+            let raio = camera.get_ray(s, t, &mut rng);
+            *pixel += ray_color(&raio, mundo, &mut rng, cfg.profundidade);
+        }
+    }
+}
+
+/// Converte as somas de uma linha em bytes, `canais` bytes por pixel:
+/// 3 para RGB (PNG) ou 4 para RGBA (canvas do navegador).
+pub fn escrever_linha(soma: &[Color], amostras: u32, saida: &mut [u8], canais: usize) {
+    for (cor, pixel) in soma.iter().zip(saida.chunks_exact_mut(canais)) {
+        pixel[..3].copy_from_slice(&cor_para_bytes(*cor, amostras));
+        if canais == 4 {
+            pixel[3] = 255; // totalmente opaco
+        }
+    }
+}
+
+/// Renderiza uma linha da imagem de uma vez, com `cfg.amostras` amostras por pixel.
 pub fn render_linha<H: Hittable + ?Sized>(
     mundo: &H,
     camera: &Camera,
@@ -80,27 +126,17 @@ pub fn render_linha<H: Hittable + ?Sized>(
     saida: &mut [u8],
     canais: usize,
 ) {
-    let mut rng = Rng::new(j as u64);
-    let linha_de_baixo = cfg.altura - 1 - j;
-    let largura = cfg.largura as f64;
-    let altura = cfg.altura as f64;
-
-    for (i, pixel) in saida.chunks_exact_mut(canais).enumerate() {
-        let mut soma = Color::zero();
-        // Antialiasing: vários raios levemente deslocados dentro do pixel.
-        // O pixel `i` cobre o trecho [i, i + 1) de um total de `largura` pixels,
-        // então dividimos por `largura` para que `s` e `t` fiquem entre 0 e 1.
-        for _ in 0..cfg.amostras {
-            let s = (i as f64 + rng.next_f64()) / largura;
-            let t = (linha_de_baixo as f64 + rng.next_f64()) / altura;
-            let raio = camera.get_ray(s, t, &mut rng);
-            soma += ray_color(&raio, mundo, &mut rng, cfg.profundidade);
-        }
-        pixel[..3].copy_from_slice(&cor_para_bytes(soma, cfg.amostras));
-        if canais == 4 {
-            pixel[3] = 255; // totalmente opaco
-        }
-    }
+    let mut soma = vec![Color::zero(); cfg.largura as usize];
+    acumular_linha(
+        mundo,
+        camera,
+        cfg,
+        j,
+        cfg.amostras,
+        semente(j, 0),
+        &mut soma,
+    );
+    escrever_linha(&soma, cfg.amostras, saida, canais);
 }
 
 /// Renderiza a imagem inteira em RGB.
@@ -203,6 +239,54 @@ mod testes {
             assert!((-2.0..=2.0).contains(&x), "x = {x} saiu da janela");
             assert!((-1.0..=1.0).contains(&y), "y = {y} saiu da janela");
         }
+    }
+
+    /// A versão web soma amostras em passadas. A soma tem que acumular de verdade,
+    /// e a passada 0 tem que bater com o render de uma vez só.
+    #[test]
+    fn acumular_em_passadas_soma_as_amostras() {
+        use crate::scene::{construir, CenaId, OpcoesCena};
+        let cena = construir(CenaId::Classica, &OpcoesCena::default());
+        let cfg = RenderConfig {
+            largura: 16,
+            altura: 9,
+            amostras: 3,
+            profundidade: 5,
+        };
+        let j = 4;
+
+        let mut de_uma_vez = vec![0u8; 16 * 3];
+        render_linha(&cena.mundo, &cena.camera, &cfg, j, &mut de_uma_vez, 3);
+
+        let mut soma = vec![Color::zero(); 16];
+        acumular_linha(
+            &cena.mundo,
+            &cena.camera,
+            &cfg,
+            j,
+            3,
+            semente(j, 0),
+            &mut soma,
+        );
+        let mut passada_0 = vec![0u8; 16 * 3];
+        escrever_linha(&soma, 3, &mut passada_0, 3);
+        assert_eq!(de_uma_vez, passada_0);
+
+        // Mais uma passada: a soma só pode crescer (cores nunca são negativas).
+        let antes = soma.clone();
+        acumular_linha(
+            &cena.mundo,
+            &cena.camera,
+            &cfg,
+            j,
+            2,
+            semente(j, 1),
+            &mut soma,
+        );
+        for (a, d) in antes.iter().zip(&soma) {
+            assert!(d.x >= a.x && d.y >= a.y && d.z >= a.z);
+        }
+        assert_ne!(antes, soma);
     }
 
     #[test]

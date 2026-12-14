@@ -85,7 +85,7 @@ label {
 label output { color: var(--suave); font-variant-numeric: tabular-nums; }
 label select, label input { width: 100%; }
 
-select {
+select, input[type="number"] {
   background: var(--fundo);
   color: var(--texto);
   border: 1px solid var(--borda);
@@ -134,3 +134,4 @@ footer {
   font-size: 0.85rem;
 }
 a { color: var(--texto); }
+input:disabled { opacity: 0.5; }

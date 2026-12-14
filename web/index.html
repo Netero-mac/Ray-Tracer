@@ -54,6 +54,10 @@
         <input type="range" id="abertura" min="0" max="0.5" step="0.01" value="0">
       </label>
 
+      <label>Semente da cena aleatória
+        <input type="number" id="semente" min="0" max="4294967295" step="1" value="2026">
+      </label>
+
       <div class="botoes">
         <button id="renderizar" disabled>Renderizar</button>
         <button id="baixar" class="secundario" disabled>Baixar PNG</button>
@@ -65,8 +69,9 @@
         <div><dt>Workers</dt><dd id="workers">–</dd></div>
       </dl>
 
-      <p class="dica">Arraste os controles de câmera e desfoque para ver uma prévia
-        instantânea; ao soltar, a imagem é renderizada com qualidade total.</p>
+      <p class="dica">A imagem aparece granulada quase na hora e vai ficando nítida
+        a cada passada. Arraste os controles de câmera e desfoque para ver o
+        resultado enquanto mexe.</p>
     </aside>
   </main>
 
