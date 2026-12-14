@@ -78,7 +78,7 @@ impl Default for OpcoesCena {
 #[derive(Debug, Clone)]
 pub struct Cena {
     /// Os objetos, já organizados numa BVH para renderizar rápido.
-    pub mundo: Bvh,
+    pub mundo: Bvh<Sphere>,
     pub camera: Camera,
 }
 

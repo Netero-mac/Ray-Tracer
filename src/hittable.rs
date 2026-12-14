@@ -1,5 +1,6 @@
 //! Objetos que um raio pode atingir.
 
+use crate::bvh::{Aabb, Limitado};
 use crate::material::Material;
 use crate::ray::Ray;
 use crate::vec3::{Point3, Vec3};
@@ -89,6 +90,18 @@ impl Hittable for Sphere {
             front_face,
             material: self.material,
         })
+    }
+}
+
+impl Limitado for Sphere {
+    fn caixa(&self) -> Aabb {
+        // `abs()` porque as "bolhas" de vidro usam raio negativo.
+        let r = self.radius.abs();
+        let raio = Vec3::new(r, r, r);
+        Aabb {
+            min: self.center - raio,
+            max: self.center + raio,
+        }
     }
 }
 

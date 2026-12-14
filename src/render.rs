@@ -17,6 +17,10 @@ pub struct RenderConfig {
     pub profundidade: u32,
 }
 
+/// A roleta russa só começa depois destes quiques: os primeiros são os que
+/// mais aparecem na imagem, então sempre os calculamos.
+const QUIQUES_SEM_ROLETA: u32 = 3;
+
 /// Calcula a cor que um raio "enxerga".
 ///
 /// O raio quica de objeto em objeto. A cada quique, o material absorve parte
@@ -28,16 +32,42 @@ pub fn ray_color<H: Hittable + ?Sized>(
     rng: &mut Rng,
     profundidade: u32,
 ) -> Color {
+    ray_color_com_roleta(raio, mundo, rng, profundidade, QUIQUES_SEM_ROLETA)
+}
+
+/// `ray_color` com a roleta começando no quique `inicio_roleta`
+/// (`u32::MAX` desliga a roleta; usado nos testes).
+fn ray_color_com_roleta<H: Hittable + ?Sized>(
+    raio: &Ray,
+    mundo: &H,
+    rng: &mut Rng,
+    profundidade: u32,
+    inicio_roleta: u32,
+) -> Color {
     let mut raio = *raio;
     let mut atenuacao = Color::new(1.0, 1.0, 1.0);
 
-    for _ in 0..profundidade {
+    for quique in 0..profundidade {
         // 0.001 em vez de 0.0 evita que o raio bata na própria superfície de onde saiu.
         match mundo.hit(&raio, 0.001, f64::INFINITY) {
             Some(hit) => match hit.material.scatter(&raio, &hit, rng) {
                 Some((cor, novo_raio)) => {
                     atenuacao = atenuacao * cor;
                     raio = novo_raio;
+
+                    // Roleta russa: um raio que já perdeu quase toda a energia
+                    // contribui pouco, mas custa o mesmo para seguir. Depois de
+                    // alguns quiques, ele continua com probabilidade `p` (maior
+                    // quanto mais energia tiver). Quem continua tem a energia
+                    // dividida por `p`, então a média final não muda (sem viés):
+                    // só gastamos menos tempo com raios que quase não importam.
+                    if quique >= inicio_roleta {
+                        let p = atenuacao.x.max(atenuacao.y).max(atenuacao.z).min(0.95);
+                        if rng.next_f64() >= p {
+                            return Color::zero();
+                        }
+                        atenuacao = atenuacao / p;
+                    }
                 }
                 None => return Color::zero(), // luz absorvida
             },
@@ -287,6 +317,30 @@ mod testes {
             assert!(d.x >= a.x && d.y >= a.y && d.z >= a.z);
         }
         assert_ne!(antes, soma);
+    }
+
+    /// A roleta russa economiza tempo, mas não pode mudar a cor média.
+    #[test]
+    fn roleta_russa_nao_muda_a_media() {
+        use crate::scene::{construir, CenaId, OpcoesCena};
+        use crate::vec3::Vec3;
+        let cena = construir(CenaId::Classica, &OpcoesCena::default());
+        let mut rng = Rng::new(5);
+        let media = |inicio_roleta: u32, rng: &mut Rng| {
+            let n = 200_000;
+            let mut soma = Color::zero();
+            for _ in 0..n {
+                // Raios saindo de dentro da bolha de vidro: muitos quiques.
+                let raio = Ray::new(Vec3::new(-1.0, 0.0, -1.0), rng.unit_vector());
+                soma += ray_color_com_roleta(&raio, &cena.mundo, rng, 50, inicio_roleta);
+            }
+            soma / n as f64
+        };
+        let com = media(0, &mut rng); // roleta desde o 1º quique: o caso mais extremo
+        let sem = media(u32::MAX, &mut rng);
+        for (a, b) in [(com.x, sem.x), (com.y, sem.y), (com.z, sem.z)] {
+            assert!((a - b).abs() / b < 0.02, "com roleta {com:?}, sem {sem:?}");
+        }
     }
 
     #[test]

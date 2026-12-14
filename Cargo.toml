@@ -21,3 +21,8 @@ png = "0.17"
 [profile.release]
 lto = true
 codegen-units = 1
+# Em caso de pânico, encerra direto em vez de "desenrolar" a pilha:
+# menos código gerado (o .wasm fica menor) e nada muda no uso normal.
+panic = "abort"
+# Remove símbolos de depuração do binário e do .wasm.
+strip = true

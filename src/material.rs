@@ -20,6 +20,11 @@ pub enum Material {
 }
 
 impl Material {
+    /// Atalho para um material fosco de uma cor só.
+    pub fn difuso(cor: Color) -> Material {
+        Material::Difuso { cor }
+    }
+
     /// Recebe o raio que chegou e devolve:
     ///   - `Some((cor, novo_raio))` se a luz continuar quicando
     ///   - `None` se a luz for absorvida
