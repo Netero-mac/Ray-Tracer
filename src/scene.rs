@@ -2,9 +2,12 @@
 
 use crate::bvh::Bvh;
 use crate::camera::{Camera, CameraConfig};
-use crate::hittable::{Sphere, World};
+use crate::hittable::{Objeto, Sphere, World};
 use crate::material::Material;
+use crate::quad::{caixa, Quad};
 use crate::random::Rng;
+use crate::render::Fundo;
+use crate::texture::Textura;
 use crate::vec3::{Color, Point3, Vec3};
 
 /// As cenas disponíveis.
@@ -14,15 +17,18 @@ pub enum CenaId {
     Classica,
     /// Dezenas de esferas aleatórias com três esferas grandes no meio.
     Aleatoria,
+    /// A clássica "Cornell box": uma sala fechada iluminada só por uma luz no teto.
+    Cornell,
 }
 
 impl CenaId {
-    pub const TODAS: [CenaId; 2] = [CenaId::Classica, CenaId::Aleatoria];
+    pub const TODAS: [CenaId; 3] = [CenaId::Classica, CenaId::Aleatoria, CenaId::Cornell];
 
     pub fn nome(self) -> &'static str {
         match self {
             CenaId::Classica => "classica",
             CenaId::Aleatoria => "aleatoria",
+            CenaId::Cornell => "cornell",
         }
     }
 
@@ -42,6 +48,15 @@ impl CenaId {
         match self {
             CenaId::Classica => 0.0,
             CenaId::Aleatoria => 0.1,
+            CenaId::Cornell => 0.0,
+        }
+    }
+
+    /// Proporção (largura / altura) sugerida: a Cornell box é quadrada.
+    pub fn proporcao_padrao(self) -> f64 {
+        match self {
+            CenaId::Classica | CenaId::Aleatoria => 16.0 / 9.0,
+            CenaId::Cornell => 1.0,
         }
     }
 }
@@ -75,17 +90,29 @@ impl Default for OpcoesCena {
 }
 
 /// Uma cena pronta para renderizar.
+///
+/// `M` é o tipo do "mundo". Nas cenas prontas é sempre uma BVH de objetos;
+/// os testes às vezes usam outro tipo (por exemplo, uma lista simples).
 #[derive(Debug, Clone)]
-pub struct Cena {
+pub struct Cena<M = Bvh<Objeto>> {
     /// Os objetos, já organizados numa BVH para renderizar rápido.
-    pub mundo: Bvh<Sphere>,
+    pub mundo: M,
     pub camera: Camera,
+    /// O que aparece onde não há objeto nenhum.
+    pub fundo: Fundo,
 }
 
 pub fn construir(id: CenaId, opcoes: &OpcoesCena) -> Cena {
-    let (mundo, posicao, alvo, fov) = match id {
+    let Montagem {
+        mundo,
+        posicao,
+        alvo,
+        fov,
+        fundo,
+    } = match id {
         CenaId::Classica => classica(),
         CenaId::Aleatoria => aleatoria(opcoes.semente),
+        CenaId::Cornell => cornell(),
     };
 
     let posicao = orbitar(posicao, alvo, opcoes.angulo);
@@ -103,6 +130,7 @@ pub fn construir(id: CenaId, opcoes: &OpcoesCena) -> Cena {
     Cena {
         mundo: Bvh::new(mundo.objetos),
         camera,
+        fundo,
     }
 }
 
@@ -113,8 +141,15 @@ fn orbitar(posicao: Point3, alvo: Point3, graus: f64) -> Point3 {
     alvo + Vec3::new(d.x * cos - d.z * sen, d.y, d.x * sen + d.z * cos)
 }
 
-/// Retorna (mundo, posição da câmera, alvo da câmera, campo de visão).
-type Montagem = (World, Point3, Point3, f64);
+/// O que cada cena define: objetos, onde a câmera fica e para onde olha.
+struct Montagem {
+    mundo: World,
+    posicao: Point3,
+    alvo: Point3,
+    /// Campo de visão vertical, em graus.
+    fov: f64,
+    fundo: Fundo,
+}
 
 fn classica() -> Montagem {
     let mut mundo = World::new();
@@ -123,17 +158,13 @@ fn classica() -> Montagem {
     mundo.add(Sphere::new(
         Point3::new(0.0, -100.5, -1.0),
         100.0,
-        Material::Difuso {
-            cor: Color::new(0.8, 0.8, 0.0),
-        },
+        Material::difuso(Color::new(0.8, 0.8, 0.0)),
     ));
     // Meio: azul fosca.
     mundo.add(Sphere::new(
         Point3::new(0.0, 0.0, -1.0),
         0.5,
-        Material::Difuso {
-            cor: Color::new(0.1, 0.2, 0.5),
-        },
+        Material::difuso(Color::new(0.1, 0.2, 0.5)),
     ));
     // Esquerda: bolha de vidro (uma esfera de vidro com outra "negativa" dentro).
     mundo.add(Sphere::new(
@@ -156,12 +187,13 @@ fn classica() -> Montagem {
         },
     ));
 
-    (
+    Montagem {
         mundo,
-        Point3::new(-2.0, 2.0, 1.0),
-        Point3::new(0.0, 0.0, -1.0),
-        30.0,
-    )
+        posicao: Point3::new(-2.0, 2.0, 1.0),
+        alvo: Point3::new(0.0, 0.0, -1.0),
+        fov: 30.0,
+        fundo: Fundo::Ceu,
+    }
 }
 
 fn aleatoria(semente: u64) -> Montagem {
@@ -169,11 +201,16 @@ fn aleatoria(semente: u64) -> Montagem {
     // Mesma semente, mesma cena "aleatória".
     let mut rng = Rng::new(semente);
 
+    // Chão xadrez: uma esfera gigante com textura.
     mundo.add(Sphere::new(
         Point3::new(0.0, -1000.0, 0.0),
         1000.0,
         Material::Difuso {
-            cor: Color::new(0.5, 0.5, 0.5),
+            textura: Textura::Xadrez {
+                escala: 0.32,
+                par: Color::new(0.2, 0.3, 0.1),
+                impar: Color::new(0.9, 0.9, 0.9),
+            },
         },
     ));
 
@@ -190,9 +227,7 @@ fn aleatoria(semente: u64) -> Montagem {
 
             let sorteio = rng.next_f64();
             let material = if sorteio < 0.75 {
-                Material::Difuso {
-                    cor: rng.color(0.0, 1.0) * rng.color(0.0, 1.0),
-                }
+                Material::difuso(rng.color(0.0, 1.0) * rng.color(0.0, 1.0))
             } else if sorteio < 0.92 {
                 Material::Metal {
                     cor: rng.color(0.5, 1.0),
@@ -213,9 +248,7 @@ fn aleatoria(semente: u64) -> Montagem {
     mundo.add(Sphere::new(
         Point3::new(-4.0, 1.0, 0.0),
         1.0,
-        Material::Difuso {
-            cor: Color::new(0.4, 0.2, 0.1),
-        },
+        Material::difuso(Color::new(0.4, 0.2, 0.1)),
     ));
     mundo.add(Sphere::new(
         Point3::new(4.0, 1.0, 0.0),
@@ -226,12 +259,90 @@ fn aleatoria(semente: u64) -> Montagem {
         },
     ));
 
-    (
+    Montagem {
         mundo,
-        Point3::new(13.0, 2.0, 3.0),
-        Point3::new(0.0, 0.0, 0.0),
-        20.0,
-    )
+        posicao: Point3::new(13.0, 2.0, 3.0),
+        alvo: Point3::new(0.0, 0.0, 0.0),
+        fov: 20.0,
+        fundo: Fundo::Ceu,
+    }
+}
+
+fn cornell() -> Montagem {
+    let mut mundo = World::new();
+    let vermelho = Material::difuso(Color::new(0.65, 0.05, 0.05));
+    let branco = Material::difuso(Color::new(0.73, 0.73, 0.73));
+    let verde = Material::difuso(Color::new(0.12, 0.45, 0.15));
+    // Mais forte que 1.0: é a única fonte de luz da cena.
+    let luz = Material::Luz {
+        cor: Color::new(4.0, 4.0, 4.0),
+    };
+    let x = |v: f64| Vec3::new(v, 0.0, 0.0);
+    let y = |v: f64| Vec3::new(0.0, v, 0.0);
+    let z = |v: f64| Vec3::new(0.0, 0.0, v);
+
+    // Uma sala de 555 × 555 × 555, aberta só do lado da câmera.
+    mundo.add(Quad::new(
+        Point3::new(555.0, 0.0, 0.0),
+        y(555.0),
+        z(555.0),
+        verde,
+    ));
+    mundo.add(Quad::new(Point3::zero(), y(555.0), z(555.0), vermelho));
+    mundo.add(Quad::new(Point3::zero(), x(555.0), z(555.0), branco)); // chão
+    mundo.add(Quad::new(
+        Point3::new(555.0, 555.0, 555.0),
+        x(-555.0),
+        z(-555.0),
+        branco,
+    )); // teto
+    mundo.add(Quad::new(
+        Point3::new(0.0, 0.0, 555.0),
+        x(555.0),
+        y(555.0),
+        branco,
+    )); // fundo
+        // A luz: um retângulo logo abaixo do teto. Ela é maior que a do livro
+        // (300 × 300 em vez de 130 × 105) e menos intensa: como os raios acertam a
+        // luz por sorte, uma luz maior é acertada mais vezes e a imagem sai com bem
+        // menos ruído com as mesmas amostras.
+    mundo.add(Quad::new(
+        Point3::new(428.0, 554.0, 428.0),
+        x(-300.0),
+        z(-300.0),
+        luz,
+    ));
+
+    // Uma caixa alta com uma esfera de metal em cima, e uma esfera de vidro.
+    for lado in caixa(
+        Point3::new(265.0, 0.0, 295.0),
+        Point3::new(430.0, 330.0, 460.0),
+        branco,
+    ) {
+        mundo.add(lado);
+    }
+    mundo.add(Sphere::new(
+        Point3::new(347.5, 390.0, 377.5),
+        60.0,
+        Material::Metal {
+            cor: Color::new(0.8, 0.85, 0.88),
+            aspereza: 0.0,
+        },
+    ));
+    mundo.add(Sphere::new(
+        Point3::new(190.0, 90.0, 190.0),
+        90.0,
+        Material::Vidro { indice: 1.5 },
+    ));
+
+    Montagem {
+        mundo,
+        posicao: Point3::new(278.0, 278.0, -800.0),
+        alvo: Point3::new(278.0, 278.0, 0.0),
+        fov: 40.0,
+        // Fora da sala é tudo escuro: a cena só tem a luz do teto.
+        fundo: Fundo::Cor(Color::zero()),
+    }
 }
 
 #[cfg(test)]

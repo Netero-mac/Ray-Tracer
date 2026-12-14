@@ -19,12 +19,15 @@ fn imagem_tem_o_tamanho_certo_e_nao_e_toda_preta() {
     for id in CenaId::TODAS {
         let cfg = config_pequena();
         let cena = construir(id, &OpcoesCena::default());
-        let pixels = render(&cena.mundo, &cena.camera, &cfg, || {});
+        let pixels = render(&cena, &cfg, || {});
 
         assert_eq!(pixels.len(), (cfg.largura * cfg.altura * 3) as usize);
         let media = pixels.iter().map(|&b| b as f64).sum::<f64>() / pixels.len() as f64;
+        // A Cornell box só tem uma luz e fundo preto: é bem mais escura que as
+        // cenas com céu, mas ainda assim não pode ficar toda preta.
+        let minimo = if id == CenaId::Cornell { 15.0 } else { 30.0 };
         assert!(
-            media > 30.0,
+            media > minimo,
             "cena {} escura demais: média {media}",
             id.nome()
         );
@@ -41,8 +44,8 @@ fn renderizar_duas_vezes_da_a_mesma_imagem() {
         ..OpcoesCena::default()
     };
     let cena = construir(CenaId::Aleatoria, &opcoes);
-    let a = render(&cena.mundo, &cena.camera, &cfg, || {});
-    let b = render(&cena.mundo, &cena.camera, &cfg, || {});
+    let a = render(&cena, &cfg, || {});
+    let b = render(&cena, &cfg, || {});
     assert_eq!(a, b);
 }
 
@@ -51,7 +54,7 @@ fn progresso_e_chamado_uma_vez_por_linha() {
     let cfg = config_pequena();
     let cena = construir(CenaId::Classica, &OpcoesCena::default());
     let chamadas = AtomicU32::new(0);
-    render(&cena.mundo, &cena.camera, &cfg, || {
+    render(&cena, &cfg, || {
         chamadas.fetch_add(1, Ordering::Relaxed);
     });
     assert_eq!(chamadas.into_inner(), cfg.altura);
@@ -77,7 +80,7 @@ fn imagens_de_referencia_nao_mudaram() {
     let mut diferentes = Vec::new();
     for (id, esperado) in REFERENCIAS {
         let cena = construir(id, &OpcoesCena::default());
-        let hash = fnv1a(&render(&cena.mundo, &cena.camera, &cfg, || {}));
+        let hash = fnv1a(&render(&cena, &cfg, || {}));
         if hash != esperado {
             diferentes.push(format!(
                 "{}: esperado {esperado:#018x}, obtido {hash:#018x}",
@@ -92,7 +95,8 @@ fn imagens_de_referencia_nao_mudaram() {
     );
 }
 
-const REFERENCIAS: [(CenaId, u64); 2] = [
+const REFERENCIAS: [(CenaId, u64); 3] = [
     (CenaId::Classica, 0x01725ce394a0a2f2),
-    (CenaId::Aleatoria, 0x70a63a848cb20ae8),
+    (CenaId::Aleatoria, 0x9b6701296e0b3ff5),
+    (CenaId::Cornell, 0x9940384b4dc81777),
 ];

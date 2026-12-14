@@ -13,10 +13,12 @@ pub mod bvh;
 pub mod camera;
 pub mod hittable;
 pub mod material;
+pub mod quad;
 pub mod random;
 pub mod ray;
 pub mod render;
 pub mod scene;
+pub mod texture;
 pub mod vec3;
 
 // Só existe quando compilamos para o navegador.

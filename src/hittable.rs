@@ -2,6 +2,7 @@
 
 use crate::bvh::{Aabb, Limitado};
 use crate::material::Material;
+use crate::quad::Quad;
 use crate::ray::Ray;
 use crate::vec3::{Point3, Vec3};
 
@@ -105,13 +106,53 @@ impl Limitado for Sphere {
     }
 }
 
+/// Qualquer objeto que pode estar numa cena.
+///
+/// Um `enum` em vez de `Box<dyn Hittable>`: os objetos ficam lado a lado na
+/// memória (sem um ponteiro para cada um) e o `match` é bem barato.
+#[derive(Debug, Clone)]
+pub enum Objeto {
+    Esfera(Sphere),
+    Quad(Quad),
+}
+
+impl From<Sphere> for Objeto {
+    fn from(esfera: Sphere) -> Self {
+        Objeto::Esfera(esfera)
+    }
+}
+
+impl From<Quad> for Objeto {
+    fn from(quad: Quad) -> Self {
+        Objeto::Quad(quad)
+    }
+}
+
+impl Hittable for Objeto {
+    fn hit(&self, raio: &Ray, t_min: f64, t_max: f64) -> Option<HitRecord> {
+        match self {
+            Objeto::Esfera(esfera) => esfera.hit(raio, t_min, t_max),
+            Objeto::Quad(quad) => quad.hit(raio, t_min, t_max),
+        }
+    }
+}
+
+impl Limitado for Objeto {
+    fn caixa(&self) -> Aabb {
+        match self {
+            Objeto::Esfera(esfera) => esfera.caixa(),
+            Objeto::Quad(quad) => quad.caixa(),
+        }
+    }
+}
+
 /// O "mundo": a lista de todos os objetos da cena.
 ///
 /// Testa o raio contra *todos* os objetos, um por um. É simples e correto,
 /// mas fica lento com muitos objetos. Para isso existe a [`crate::bvh::Bvh`].
 #[derive(Debug, Clone, Default)]
 pub struct World {
-    pub objetos: Vec<Sphere>,
+    pub objetos: Vec<Objeto>,
 }
 
 impl World {
@@ -119,8 +160,9 @@ impl World {
         Self::default()
     }
 
-    pub fn add(&mut self, esfera: Sphere) {
-        self.objetos.push(esfera);
+    /// Aceita uma esfera ou um quad (qualquer coisa que vire um `Objeto`).
+    pub fn add(&mut self, objeto: impl Into<Objeto>) {
+        self.objetos.push(objeto.into());
     }
 }
 
@@ -146,9 +188,7 @@ mod testes {
     use crate::vec3::Color;
 
     fn esfera_na_frente() -> Sphere {
-        let mat = Material::Difuso {
-            cor: Color::new(0.5, 0.5, 0.5),
-        };
+        let mat = Material::difuso(Color::new(0.5, 0.5, 0.5));
         Sphere::new(Point3::new(0.0, 0.0, -5.0), 1.0, mat)
     }
 
@@ -179,9 +219,7 @@ mod testes {
 
     #[test]
     fn mundo_devolve_o_objeto_mais_proximo() {
-        let mat = Material::Difuso {
-            cor: Color::new(1.0, 1.0, 1.0),
-        };
+        let mat = Material::difuso(Color::new(1.0, 1.0, 1.0));
         let mut mundo = World::new();
         mundo.add(Sphere::new(Point3::new(0.0, 0.0, -10.0), 1.0, mat));
         mundo.add(Sphere::new(Point3::new(0.0, 0.0, -3.0), 1.0, mat));

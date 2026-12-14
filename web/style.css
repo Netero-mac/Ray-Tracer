@@ -43,7 +43,10 @@ main {
   display: block;
   width: 100%;
   height: auto;
-  aspect-ratio: 16 / 9;
+  /* A proporção vem da imagem (16:9 ou quadrada na Cornell box). A altura é
+     limitada para a imagem quadrada caber na tela; o resto fica com faixas pretas. */
+  max-height: 75vh;
+  object-fit: contain;
   background: #000;
   border-radius: 10px;
   border: 1px solid var(--borda);

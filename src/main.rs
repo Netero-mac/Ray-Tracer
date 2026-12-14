@@ -26,9 +26,9 @@ USO:
     raytracer [OPÇÕES]
 
 OPÇÕES:
-    --cena <nome>          classica | aleatoria          (padrão: classica)
+    --cena <nome>          classica | aleatoria | cornell (padrão: classica)
     --largura <px>         largura da imagem             (padrão: 800)
-    --altura <px>          altura da imagem              (padrão: largura × 9/16)
+    --altura <px>          altura da imagem              (padrão: 16:9; 1:1 na cornell)
     --amostras <n>         raios por pixel               (padrão: 100)
     --profundidade <n>     quiques máximos por raio      (padrão: 50)
     --angulo <graus>       gira a câmera ao redor da cena (padrão: 0)
@@ -79,10 +79,13 @@ fn executar() -> Result<(), Box<dyn Error>> {
     let args = ler_args()?;
 
     let largura = args.largura;
-    // Em u64 para a conta não estourar; o limite abaixo garante que cabe em u32.
-    let altura = args
-        .altura
-        .unwrap_or((largura as u64 * 9 / 16).min(u32::MAX as u64) as u32);
+    // Sem --altura, usa a proporção da cena (16:9, ou quadrada na Cornell box).
+    // Em f64 a conta não estoura; o limite abaixo garante que o valor é razoável.
+    let altura = args.altura.unwrap_or_else(|| {
+        (largura as f64 / args.cena.proporcao_padrao())
+            .round()
+            .min(u32::MAX as f64) as u32
+    });
     if largura == 0 || altura == 0 || args.amostras == 0 || args.profundidade == 0 {
         return Err(
             "largura, altura, amostras e profundidade precisam ser maiores que zero".into(),
@@ -131,7 +134,7 @@ fn executar() -> Result<(), Box<dyn Error>> {
     let mostrada = Mutex::new(0u32);
     let inicio = Instant::now();
 
-    let pixels = render(&cena.mundo, &cena.camera, &cfg, || {
+    let pixels = render(&cena, &cfg, || {
         let prontas = linhas_prontas.fetch_add(1, Ordering::Relaxed) + 1;
         let porcentagem = (prontas as u64 * 100 / altura as u64) as u32;
         // Só imprime quando a porcentagem aumenta, para não poluir o terminal.

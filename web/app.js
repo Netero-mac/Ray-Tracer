@@ -8,12 +8,6 @@ const $ = (id) => document.getElementById(id);
 const canvas = $("tela");
 const ctx = canvas.getContext("2d");
 
-const RESOLUCOES = {
-  320: [320, 180],
-  640: [640, 360],
-  960: [960, 540],
-  1280: [1280, 720],
-};
 const LINHAS_POR_FAIXA = 4;
 const TOTAL_WORKERS = Math.min(navigator.hardwareConcurrency || 4, 16);
 
@@ -41,9 +35,12 @@ function atualizarRotulos() {
 }
 
 function lerParametros() {
-  const [largura, altura] = RESOLUCOES[$("resolucao").value];
+  const cena = Number($("cena").value);
+  const largura = Number($("largura").value);
+  // A altura vem da proporção da cena, definida no Rust (a Cornell box é quadrada).
+  const altura = Math.round(largura / rust.proporcao_padrao(cena));
   return {
-    cena: Number($("cena").value),
+    cena,
     largura,
     altura,
     amostras: Number($("amostras").value),
@@ -203,7 +200,7 @@ async function iniciar() {
   for (const id of ["angulo", "abertura"]) {
     $(id).addEventListener("input", agendarRenderizacao);
   }
-  for (const id of ["amostras", "profundidade", "resolucao", "semente"]) {
+  for (const id of ["amostras", "profundidade", "largura", "semente"]) {
     $(id).addEventListener("change", () => renderizar());
   }
   $("cena").addEventListener("change", () => {

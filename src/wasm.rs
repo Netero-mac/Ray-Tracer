@@ -34,6 +34,12 @@ pub extern "C" fn abertura_padrao(cena: u32) -> f64 {
     CenaId::from_indice(cena).map_or(0.0, CenaId::abertura_padrao)
 }
 
+/// Proporção (largura / altura) sugerida para a cena: a Cornell box é quadrada.
+#[no_mangle]
+pub extern "C" fn proporcao_padrao(cena: u32) -> f64 {
+    CenaId::from_indice(cena).map_or(16.0 / 9.0, CenaId::proporcao_padrao)
+}
+
 /// Monta a cena e reserva a memória de `linhas_locais` linhas e de uma faixa
 /// de até `lote` linhas.
 #[no_mangle]
@@ -112,15 +118,7 @@ pub extern "C" fn renderizar_faixa(
         let j = inicio + k;
         let l = (local + k) as usize;
         let soma_linha = &mut soma[l * largura..(l + 1) * largura];
-        acumular_linha(
-            &cena.mundo,
-            &cena.camera,
-            cfg,
-            j,
-            amostras,
-            semente(j, passada),
-            soma_linha,
-        );
+        acumular_linha(cena, cfg, j, amostras, semente(j, passada), soma_linha);
         amostras_por_linha[l] += amostras;
 
         let saida_linha = &mut saida[k as usize * largura * 4..(k as usize + 1) * largura * 4];

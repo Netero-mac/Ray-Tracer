@@ -5,24 +5,39 @@
 use crate::hittable::HitRecord;
 use crate::random::Rng;
 use crate::ray::Ray;
+use crate::texture::Textura;
 use crate::vec3::{reflect, refract, Color};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Material {
     /// Superfície fosca (como giz ou papel): espalha a luz para todo lado.
-    Difuso { cor: Color },
+    /// A cor vem de uma textura, então pode mudar de ponto para ponto.
+    Difuso { textura: Textura },
     /// Superfície metálica: reflete como espelho.
     /// `aspereza` vai de 0.0 (espelho perfeito) a 1.0 (bem fosco).
     Metal { cor: Color, aspereza: f64 },
     /// Material transparente (vidro, água, diamante): reflete *e* refrata.
     /// `indice` é o índice de refração: ar ≈ 1.0, água ≈ 1.33, vidro ≈ 1.5.
     Vidro { indice: f64 },
+    /// Fonte de luz: não reflete nada, só emite `cor`. Valores acima de 1.0
+    /// são normais (uma lâmpada é bem mais clara que uma parede branca).
+    Luz { cor: Color },
 }
 
 impl Material {
     /// Atalho para um material fosco de uma cor só.
     pub fn difuso(cor: Color) -> Material {
-        Material::Difuso { cor }
+        Material::Difuso {
+            textura: Textura::Solida(cor),
+        }
+    }
+
+    /// A luz que a própria superfície emite (preto para tudo que não é `Luz`).
+    pub fn emitida(&self) -> Color {
+        match *self {
+            Material::Luz { cor } => cor,
+            _ => Color::zero(),
+        }
     }
 
     /// Recebe o raio que chegou e devolve:
@@ -30,13 +45,13 @@ impl Material {
     ///   - `None` se a luz for absorvida
     pub fn scatter(&self, raio: &Ray, hit: &HitRecord, rng: &mut Rng) -> Option<(Color, Ray)> {
         match *self {
-            Material::Difuso { cor } => {
+            Material::Difuso { textura } => {
                 let mut direcao = hit.normal + rng.unit_vector();
                 // Se a direção aleatória cancelar a normal, usa a própria normal.
                 if direcao.near_zero() {
                     direcao = hit.normal;
                 }
-                Some((cor, Ray::new(hit.p, direcao)))
+                Some((textura.valor(hit.p), Ray::new(hit.p, direcao)))
             }
 
             Material::Metal { cor, aspereza } => {
@@ -73,6 +88,9 @@ impl Material {
                 // Vidro não absorve luz: atenuação branca.
                 Some((Color::new(1.0, 1.0, 1.0), Ray::new(hit.p, direcao)))
             }
+
+            // A luz só emite (veja `emitida`); o raio termina aqui.
+            Material::Luz { .. } => None,
         }
     }
 }
@@ -113,9 +131,7 @@ mod testes {
 
     #[test]
     fn difuso_sempre_sai_para_fora_da_superficie() {
-        let mat = Material::Difuso {
-            cor: Color::new(0.5, 0.5, 0.5),
-        };
+        let mat = Material::difuso(Color::new(0.5, 0.5, 0.5));
         let raio = Ray::new(Point3::new(0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0));
         let mut rng = Rng::new(2);
         for _ in 0..1000 {
