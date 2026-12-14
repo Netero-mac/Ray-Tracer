@@ -82,15 +82,17 @@ pub fn render_linha<H: Hittable + ?Sized>(
 ) {
     let mut rng = Rng::new(j as u64);
     let linha_de_baixo = cfg.altura - 1 - j;
-    let divisor_x = (cfg.largura.max(2) - 1) as f64;
-    let divisor_y = (cfg.altura.max(2) - 1) as f64;
+    let largura = cfg.largura as f64;
+    let altura = cfg.altura as f64;
 
     for (i, pixel) in saida.chunks_exact_mut(canais).enumerate() {
         let mut soma = Color::zero();
         // Antialiasing: vários raios levemente deslocados dentro do pixel.
+        // O pixel `i` cobre o trecho [i, i + 1) de um total de `largura` pixels,
+        // então dividimos por `largura` para que `s` e `t` fiquem entre 0 e 1.
         for _ in 0..cfg.amostras {
-            let s = (i as f64 + rng.next_f64()) / divisor_x;
-            let t = (linha_de_baixo as f64 + rng.next_f64()) / divisor_y;
+            let s = (i as f64 + rng.next_f64()) / largura;
+            let t = (linha_de_baixo as f64 + rng.next_f64()) / altura;
             let raio = camera.get_ray(s, t, &mut rng);
             soma += ray_color(&raio, mundo, &mut rng, cfg.profundidade);
         }
@@ -152,6 +154,55 @@ mod testes {
             cor_para_bytes(Color::new(50.0, 50.0, 50.0), 10),
             [255, 255, 255]
         );
+    }
+
+    /// Os raios do pixel mais à direita e da linha de baixo precisam cair dentro
+    /// da "janela" da câmera (s e t entre 0 e 1), sem esticar a imagem.
+    #[test]
+    fn raios_ficam_dentro_da_janela_da_camera() {
+        use crate::camera::CameraConfig;
+        use crate::hittable::{HitRecord, Hittable};
+        use crate::vec3::{Point3, Vec3};
+        use std::cell::RefCell;
+
+        /// Mundo vazio que só anota a direção de cada raio da câmera.
+        struct Espiao(RefCell<Vec<Vec3>>);
+        impl Hittable for Espiao {
+            fn hit(&self, raio: &Ray, _: f64, _: f64) -> Option<HitRecord> {
+                self.0.borrow_mut().push(raio.direction.unit());
+                None
+            }
+        }
+
+        // Câmera olhando para -z com FOV de 90°: a janela vai de -1 a 1 em y,
+        // e de -2 a 2 em x (proporção 2:1), a uma distância 1.
+        let camera = Camera::new(&CameraConfig {
+            posicao: Point3::zero(),
+            alvo: Point3::new(0.0, 0.0, -1.0),
+            vup: Vec3::new(0.0, 1.0, 0.0),
+            fov_vertical: 90.0,
+            proporcao: 2.0,
+            abertura: 0.0,
+            distancia_foco: 1.0,
+        });
+        let cfg = RenderConfig {
+            largura: 4,
+            altura: 2,
+            amostras: 50,
+            profundidade: 1,
+        };
+        let espiao = Espiao(RefCell::new(Vec::new()));
+        let mut linha = vec![0u8; 4 * 3];
+        for j in 0..cfg.altura {
+            render_linha(&espiao, &camera, &cfg, j, &mut linha, 3);
+        }
+
+        for d in espiao.0.borrow().iter() {
+            // Projeta no plano z = -1 para ler a posição na janela.
+            let (x, y) = (d.x / -d.z, d.y / -d.z);
+            assert!((-2.0..=2.0).contains(&x), "x = {x} saiu da janela");
+            assert!((-1.0..=1.0).contains(&y), "y = {y} saiu da janela");
+        }
     }
 
     #[test]

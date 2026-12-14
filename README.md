@@ -21,7 +21,7 @@ Um ray tracer escrito **do zero em Rust**, sem engine gráfica, que roda de dois
 - **Renderização paralela** com [`rayon`](https://crates.io/crates/rayon) no terminal e com Web Workers no navegador.
 - **Resultado determinístico:** cada linha tem sua própria semente aleatória, então a imagem sai idêntica byte a byte com 1 ou com 8 threads.
 - **WebAssembly sem dependências:** a versão web não usa `wasm-bindgen` nem nenhuma crate. São só funções `extern "C"` e um arquivo `.wasm` de ~54 KB.
-- **27 testes** (unitários e de integração) e CI com `rustfmt`, `clippy` e deploy automático da demo.
+- **28 testes** (unitários e de integração) e CI com `rustfmt`, `clippy` e testes. A demo só é publicada no GitHub Pages depois que a CI passa.
 
 ## Como rodar
 
@@ -98,7 +98,13 @@ web/
 └── worker.js     Cada worker roda sua própria instância do WebAssembly
 ```
 
-Como a imagem é dividida no navegador: o `app.js` compila o `.wasm` uma única vez e envia o módulo para N workers (um por núcleo). Cada worker renderiza faixas intercaladas de 4 linhas e devolve os pixels, que são desenhados no `<canvas>` assim que chegam.
+Como a imagem é dividida no navegador: o `app.js` compila o `.wasm` uma única vez e envia o módulo para N workers (um por núcleo). Cada worker renderiza faixas intercaladas de 4 linhas e devolve os pixels, que são desenhados no `<canvas>` assim que chegam. Se algum worker falhar, os outros são interrompidos e o erro aparece na tela.
+
+```
+.github/workflows/
+├── ci.yml        rustfmt, clippy (terminal e wasm), testes e build web
+└── pages.yml     Publica a demo, só depois que a CI passa na main
+```
 
 ## O que eu aprendi
 
@@ -110,6 +116,9 @@ Como a imagem é dividida no navegador: o `app.js` compila o `.wasm` uma única 
 
 ## Próximos passos
 
+- [ ] Pool fixo de Web Workers (hoje a prévia recria todos os workers a cada movimento do controle)
+- [ ] Renderização progressiva na web: a imagem vai ficando nítida conforme as amostras se acumulam
+- [ ] BVH mais rápida: inverso da direção calculado uma vez por raio, filho mais próximo primeiro, nós num `Vec` plano
 - [ ] Novos objetos: planos, triângulos e malhas `.obj`
 - [ ] Texturas e luzes (materiais emissivos)
 - [ ] Cenas descritas em arquivo (JSON/TOML com `serde`)

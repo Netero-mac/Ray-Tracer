@@ -1,9 +1,12 @@
-# Publica a demo web no GitHub Pages a cada push na branch main.
+# Publica a demo web no GitHub Pages depois que a CI passa na branch main.
 # Antes do primeiro deploy: Settings → Pages → Source: "GitHub Actions".
 name: Deploy da demo
 
 on:
-  push:
+  # Espera a CI terminar: se formatação, clippy ou testes falharem, não publica.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -18,9 +21,19 @@ concurrency:
 
 jobs:
   build:
+    # Disparado pela CI: só segue se ela passou num push (não num pull request,
+    # que poderia vir de um fork com uma branch também chamada "main").
+    # Disparado à mão: sempre segue.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Publica exatamente o commit que a CI testou (não um mais novo).
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
